@@ -359,6 +359,8 @@ defmodule Commanded.EventStore.Adapters.InMemory do
     {:noreply, state}
   end
 
+  defp persist_events(%State{} = state, _stream_uuid, _existing_events, []), do: {:ok, state}
+
   defp persist_events(%State{} = state, stream_uuid, existing_events, new_events) do
     %State{
       next_event_number: next_event_number,
