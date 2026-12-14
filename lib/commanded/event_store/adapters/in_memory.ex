@@ -287,7 +287,10 @@ defmodule Commanded.EventStore.Adapters.InMemory do
 
           {:ok, state}
 
-        nil ->
+        %PersistentSubscription{stream_uuid: ^stream_uuid} ->
+          {{:error, :subscription_already_exists}, state}
+
+        _ ->
           {{:error, :subscription_not_found}, state}
       end
 
