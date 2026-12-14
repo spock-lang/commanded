@@ -103,8 +103,10 @@ defmodule Commanded.Subscriptions do
   end
 
   def handle_call(:reset, _from, %Subscriptions{} = state) do
-    %Subscriptions{application: application, streams_table: streams_table} = state
+    %Subscriptions{application: application, streams_table: streams_table, subscribers: subscribers} =
+      state
 
+    Enum.each(subscribers, fn {_pid, ref, _, _, _, _} -> Process.demonitor(ref, [:flush]) end)
     :ets.delete(streams_table)
 
     {:reply, :ok, initial_state(application)}
@@ -139,9 +141,9 @@ defmodule Commanded.Subscriptions do
         false ->
           # subscribe process to be notified when the requested event has been
           # processed by all handlers
-          Process.monitor(pid)
+          ref = Process.monitor(pid)
 
-          subscription = {pid, stream_uuid, stream_version, consistency, exclude}
+          subscription = {pid, ref, stream_uuid, stream_version, consistency, exclude}
 
           %Subscriptions{state | subscribers: [subscription | subscribers]}
       end
@@ -164,7 +166,13 @@ defmodule Commanded.Subscriptions do
     # to support expiry of stale acks
     inserted_at_epoch = monotonic_time() - started_at
 
-    :ets.insert(streams_table, {{name, stream_uuid}, stream_version, inserted_at_epoch})
+    case :ets.lookup(streams_table, {name, stream_uuid}) do
+      [{{^name, ^stream_uuid}, last_seen, _}] when last_seen > stream_version ->
+        :ok
+
+      _ ->
+        :ets.insert(streams_table, {{name, stream_uuid}, stream_version, inserted_at_epoch})
+    end
 
     state = %Subscriptions{state | subscribers: notify_subscribers(stream_uuid, state)}
 
@@ -242,8 +250,12 @@ defmodule Commanded.Subscriptions do
 
   defp remove_by_pid(subscribers, pid) do
     Enum.reduce(subscribers, subscribers, fn
-      {^pid, _, _, _, _} = subscriber, subscribers -> subscribers -- [subscriber]
-      _subscriber, subscribers -> subscribers
+      {^pid, ref, _, _, _, _} = subscriber, subscribers ->
+        Process.demonitor(ref, [:flush])
+        subscribers -- [subscriber]
+
+      _subscriber, subscribers ->
+        subscribers
     end)
   end
 
@@ -252,10 +264,11 @@ defmodule Commanded.Subscriptions do
     %Subscriptions{subscribers: subscribers} = state
 
     Enum.reduce(subscribers, subscribers, fn
-      {pid, ^stream_uuid, expected_stream_version, consistency, exclude} = subscriber,
+      {pid, ref, ^stream_uuid, expected_stream_version, consistency, exclude} = subscriber,
       subscribers ->
         case handled_by_all?(stream_uuid, expected_stream_version, consistency, exclude, state) do
           true ->
+            Process.demonitor(ref, [:flush])
             notify_subscriber(pid, stream_uuid, expected_stream_version)
 
             # Remove subscriber
