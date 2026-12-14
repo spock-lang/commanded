@@ -128,6 +128,8 @@ defmodule Commanded.EventStore.Adapters.InMemory.PersistentSubscription do
 
   # Get the subscriber to send the event to determined by the partition function
   # if provided, otherwise use a round-robin distribution strategy.
+  defp subscriber(%PersistentSubscription{subscribers: []}, %RecordedEvent{}), do: nil
+
   defp subscriber(%PersistentSubscription{} = subscription, %RecordedEvent{} = event) do
     %PersistentSubscription{partition_by: partition_by, subscribers: subscribers} = subscription
 
